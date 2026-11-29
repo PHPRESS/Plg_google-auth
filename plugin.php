@@ -24,6 +24,8 @@ return [
     'boot' => static function (PluginApi $api): void {
         $google = new GoogleAuth($api);
         $api->adminPage('', 'Google でログイン', static fn() => $google->page(), 'admin');
+        // ユーザーを削除したら Google アカウントとの結び付きも消す（同じアドレスで別の人を登録し直せるように）
+        $api->onUserDeleted(static fn(array $user) => $google->forgetUser($user));
 
         if (!$google->isConfigured()) {
             return;

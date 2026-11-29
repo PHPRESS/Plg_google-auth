@@ -13,6 +13,8 @@ final class GoogleAuth
     private const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
     private const ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
     private const SESSION_KEY = '_google_auth';
+    /** Google 自身が発行するアドレスのドメイン（hd クレームが付かないが、アドレスの持ち主は Google が保証する） */
+    private const CONSUMER_DOMAINS = ['gmail.com', 'googlemail.com'];
 
     public function __construct(private readonly PluginApi $api)
     {
@@ -151,8 +153,7 @@ final class GoogleAuth
             error_log('Google: email is missing or not verified.');
             return null;
         }
-        $domains = $this->allowedDomains();
-        if ($domains && !in_array(substr($email, strrpos($email, '@') + 1), $domains, true)) {
+        if (!$this->domainAllowed($email, $claims['hd'] ?? null)) {
             error_log('Google: domain not allowed: ' . $email);
             return null;
         }
@@ -172,6 +173,28 @@ final class GoogleAuth
         ];
     }
 
+    /**
+     * ログインできるドメインか。
+     * メールアドレスのドメインに加えて、ID トークンの hd（Google Workspace の組織のドメイン）も一致することを確認する。
+     * hd を見ないと、Workspace ではない会社のアドレスで作った個人の Google アカウント
+     * （一度メールを受け取れば「確認済み」にできる）でも、そのドメインとして通ってしまう。
+     */
+    private function domainAllowed(string $email, mixed $hd): bool
+    {
+        $domains = $this->allowedDomains();
+        if (!$domains) {
+            return true;
+        }
+        $domain = substr($email, strrpos($email, '@') + 1);
+        if (!in_array($domain, $domains, true)) {
+            return false;
+        }
+        if (in_array($domain, self::CONSUMER_DOMAINS, true)) {
+            return true;
+        }
+        return is_string($hd) && strtolower($hd) === $domain;
+    }
+
     /* ---------------------------------------------------------------
      * Google の固定 ID（sub）とユーザー名の対応
      *
@@ -179,6 +202,16 @@ final class GoogleAuth
      * Google 側でメールアドレスが変わっても同じユーザーとしてログインでき（メールアドレスの欄は新しいものに更新される）、
      * 別の Google アカウントが同じメールアドレスを使うようになっても、元の人のアカウントには入れない。
      * --------------------------------------------------------------- */
+
+    /** ユーザーが削除されたとき（PluginApi::onUserDeleted） */
+    public function forgetUser(array $user): void
+    {
+        if (($user['auth_type'] ?? '') !== 'google') {
+            return;
+        }
+        $this->createTable();
+        db_exec('DELETE FROM ' . $this->api->table('subs') . ' WHERE username = ?', [(string) $user['username']]);
+    }
 
     public function createTable(): void
     {
@@ -206,6 +239,10 @@ final class GoogleAuth
             }
             // 元のユーザーは管理者が削除済み → 結び付けをやり直す
             db_exec("DELETE FROM $table WHERE username = ?", [$email]);
+        }
+        // 未登録で自動登録もしない人は、ここで結び付けずに終わる（本体が「登録されていません」で拒否する）
+        if (!$this->autoRegister() && !db_val("SELECT 1 FROM users WHERE auth_type = 'google' AND username = ?", [$email])) {
+            return $email;
         }
         // 初めてのログイン（既存・事前登録のユーザーはここで sub と結び付く）
         db_exec("INSERT INTO $table (sub, username, created_at) VALUES (?, ?, ?)", [$sub, $email, now()]);
@@ -288,6 +325,7 @@ final class GoogleAuth
             'defaultRole'    => $this->defaultRole(),
             'callbackUrl'    => absolute_url('/login/google/callback'),
             'isPrivate'      => App::isPrivate(),
+            'hasBaseUrl'     => trim((string) App::config('base_url', '')) !== '',
         ], 'Google でログイン');
     }
 

@@ -8,6 +8,7 @@
  * @var string $defaultRole
  * @var string $callbackUrl
  * @var bool $isPrivate
+ * @var bool $hasBaseUrl
  */
 $hasOld = old('client_id', "\0") !== "\0";
 $clientIdVal = $hasOld ? old('client_id') : $clientId;
@@ -29,7 +30,7 @@ $roleVal = $hasOld ? Auth::externalRole(old('default_role')) : $defaultRole;
   </p>
   <p><code><?= e($callbackUrl) ?></code></p>
   <p class="form-help">
-    URL が実際のサイトと違う場合（リバースプロキシの内側など）は、config.php の <code>base_url</code> を設定してください。
+    <?php if (!$hasBaseUrl): ?><strong>config.php の <code>base_url</code> を設定することをおすすめします</strong>（未設定だと、アクセスされたホスト名から URL を作ります）。<?php else: ?>URL は config.php の <code>base_url</code> から作っています。<?php endif; ?>
     Google は本番では https のリダイレクト URI しか受け付けません（localhost を除く）。
   </p>
 
@@ -52,7 +53,11 @@ $roleVal = $hasOld ? Auth::externalRole(old('default_role')) : $defaultRole;
     <div class="form-row">
       <label class="form-label" for="ga-domains">ログインできるメールのドメイン</label>
       <textarea class="form-control" id="ga-domains" name="allowed_domains" rows="3" spellcheck="false" placeholder="example.com"><?= e($domainsVal) ?></textarea>
-      <p class="form-help">1 行に 1 つ（カンマ区切りも可）。空ならドメインで制限しません。事前登録したユーザーにも適用されます。</p>
+      <p class="form-help">
+        1 行に 1 つ（カンマ区切りも可）。空ならドメインで制限しません。事前登録したユーザーにも適用されます。<br>
+        指定できるのは <strong>Google Workspace のドメイン</strong>（その組織が管理するアカウントだけ通します）と <code>gmail.com</code> です。
+        Workspace ではないドメインのアドレスで作った個人の Google アカウントは通りません。
+      </p>
     </div>
     <div class="form-row">
       <label class="check"><input type="checkbox" name="auto_register" value="1"<?= $autoVal ? ' checked' : '' ?>> 初めてログインした人を自動で登録する</label>
