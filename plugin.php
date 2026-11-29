@@ -12,9 +12,14 @@ require_once __DIR__ . '/GoogleAuth.php';
 
 return [
     'name'        => 'Google でログイン',
-    'version'     => '1.0.0',
+    'version'     => '1.1.0',
     'description' => '一般公開サイトで、Google アカウントでログインできるようにします（OpenID Connect）。ログインできる人は事前登録またはドメインで制限できます。',
     'author'      => 'PHP_Blog',
+
+    // Google の固定 ID（sub）とユーザー名の対応表を作る
+    'install' => static function (PluginApi $api): void {
+        (new GoogleAuth($api))->createTable();
+    },
 
     'boot' => static function (PluginApi $api): void {
         $google = new GoogleAuth($api);

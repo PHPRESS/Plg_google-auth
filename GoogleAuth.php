@@ -156,11 +156,60 @@ final class GoogleAuth
             error_log('Google: domain not allowed: ' . $email);
             return null;
         }
+        $sub = $claims['sub'] ?? '';
+        if (!is_string($sub) || !preg_match('/^[A-Za-z0-9_\-]{1,255}$/', $sub)) {
+            error_log('Google: sub is missing.');
+            return null;
+        }
+        $username = $this->usernameForSub($sub, $email);
+        if ($username === null) {
+            return null;
+        }
         return [
-            'username'     => $email,
+            'username'     => $username,
             'display_name' => (string) ($claims['name'] ?? ''),
             'email'        => $email,
         ];
+    }
+
+    /* ---------------------------------------------------------------
+     * Google の固定 ID（sub）とユーザー名の対応
+     *
+     * ユーザー名は最初にログインしたときのメールアドレスのまま変えず、2 回目以降は sub で同じ人を探す。
+     * Google 側でメールアドレスが変わっても同じユーザーとしてログインでき（メールアドレスの欄は新しいものに更新される）、
+     * 別の Google アカウントが同じメールアドレスを使うようになっても、元の人のアカウントには入れない。
+     * --------------------------------------------------------------- */
+
+    public function createTable(): void
+    {
+        $this->api->db()->exec('CREATE TABLE IF NOT EXISTS ' . $this->api->table('subs') . ' (
+            sub        TEXT NOT NULL PRIMARY KEY,
+            username   TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            created_at TEXT NOT NULL
+        )');
+    }
+
+    /** sub に対応するユーザー名。初めての sub ならメールアドレスと結び付ける。使えなければ null */
+    private function usernameForSub(string $sub, string $email): ?string
+    {
+        $this->createTable();
+        $table = $this->api->table('subs');
+        $known = db_val("SELECT username FROM $table WHERE sub = ?", [$sub]);
+        if (is_string($known) && $known !== '') {
+            return $known;
+        }
+        // このメールアドレスが、すでに別の Google アカウントと結び付いている
+        if (db_val("SELECT 1 FROM $table WHERE username = ?", [$email])) {
+            if (db_val("SELECT 1 FROM users WHERE auth_type = 'google' AND username = ?", [$email])) {
+                error_log('Google: email is bound to another Google account: ' . $email);
+                return null;
+            }
+            // 元のユーザーは管理者が削除済み → 結び付けをやり直す
+            db_exec("DELETE FROM $table WHERE username = ?", [$email]);
+        }
+        // 初めてのログイン（既存・事前登録のユーザーはここで sub と結び付く）
+        db_exec("INSERT INTO $table (sub, username, created_at) VALUES (?, ?, ?)", [$sub, $email, now()]);
+        return $email;
     }
 
     /** @return array{0:int,1:string} */
